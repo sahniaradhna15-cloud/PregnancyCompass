@@ -1,0 +1,17 @@
+{
+  "name": "pregnancy-compass",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pregnancy Compass — Supabase backend (M1) + Vite PWA frontend",
+  "scripts": {
+    "db:apply": "node --env-file=.env.local supabase/scripts/apply-migrations.mjs",
+    "seed:reference": "node --env-file=.env.local supabase/seed/seed-reference.mjs"
+  },
+  "devDependencies": {
+    "supabase": "^2.106.0"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  }
+}
