@@ -3,15 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Pregnancy Compass — Supabase backend (M1) + Vite PWA frontend",
+  "description": "Pregnancy Compass — Supabase backend + Vite PWA frontend",
   "scripts": {
-    "db:apply": "node --env-file=.env.local supabase/scripts/apply-migrations.mjs",
-    "seed:reference": "node --env-file=.env.local supabase/seed/seed-reference.mjs"
-  },
-  "devDependencies": {
-    "supabase": "^2.106.0"
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.0"
   }
 }
