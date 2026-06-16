@@ -1,89 +1,64 @@
-# Phase 4: Frontend wiring to live backend
+# Phase 4: Wire Home / Week / Eat to live Supabase data
 
-**Milestone:** M1 — Walking skeleton + content API
+**Milestone:** M1 — Walking skeleton + content data (Supabase + Vite + Vercel)
 **Status:** Not started
 **Estimated effort:** M
 
 ## Goal
-The existing prototype renders Home, Week, and Eat from the live backend instead of hardcoded
-`app/data.js`; Reports and Plan stay on local data until M2/M3. (Wires the prototype as-is — the Expo/RN
-migration is a later decision, master-plan open Q1.)
+The Home, Week-journal, and Eat screens render entirely from Supabase via the Phase 3 data layer — no
+hardcoded `data.js` for these three. Reports and Plan remain on local mock data (M2/M3).
 
 ## Sub-phases
 
-### Sub-phase 1: API client + config + dev auth token
-- **Files touched:** `app/api.js`, `app/config.js`, `index.html` (load the two new scripts before the
-  babel components)
-- **What ships:** a small fetch wrapper (base URL from config, attaches `Authorization: Bearer`,
-  maps the standard error shape, JSON helpers) and a dev mechanism to obtain/paste a token for local use.
-- **Definition of done:** from the running web app, `await api.get('/health')` resolves `{status:"ok"}`
-  against the local backend and an authed call sends the bearer header (verified in the network panel /
-  a console smoke). Manual smoke (browser) — flagged as UI verification.
-- **Dependencies:** Phase 3 complete
+### Sub-phase 1: Wire Home dashboard
+- **Files touched:** `src/screens/Home.tsx`
+- **What ships:** Home replaces `PC.INSIGHTS` / `PC.MILESTONES` / `PC.TIPS` / `PC.week()` reads with data-layer calls (`getWeek(currentWeek)`, `getMilestones()`, `getTips()`), with loading + error states.
+- **Definition of done:** for the demo user (week 12), Home shows the Lime hero + week-12 progress, a milestones list, and a daily tip — all sourced from Supabase; a loading state renders before data; no `PC.*` references remain in `Home.tsx`.
+- **Dependencies:** none (Phase 3 complete)
 
-### Sub-phase 2: Wire Week + Home to the week API
-- **Files touched:** `app/screen-home.jsx`, `app/screen-week.jsx`
-- **What ships:** Home and Week fetch `GET /home` and `GET /weeks/{n}` (loading + error states); the
-  Tweaks week scrubber drives `/weeks/{n}`; these two screens no longer read `PC.week()`/home data from
-  `data.js`.
-- **Definition of done:** Home + Week render week-12 content from the backend; scrubbing to week 32
-  fetches `/weeks/32` and updates size/dev/tasks; toggling a task PATCHes and persists across reload.
-  Verified by a Puppeteer/headless screenshot pass (same method used in design verification) showing
-  live data.
+### Sub-phase 2: Wire Week journal
+- **Files touched:** `src/screens/Week.tsx`
+- **What ships:** the week scrubber (4→40) pulls `WeekDetail` from `getWeek(n)`; baby size/length/weight, development, symptoms, emotions, movement, nutrition, redflags, tasks, and doctor questions render from Supabase content.
+- **Definition of done:** scrubbing to week 20 shows `Banana` with the seeded length/weight; week 12 matches the Home hero; the rendered shape matches `reference/api-contracts.md` WeekDetail; no `PC.*` in `Week.tsx`.
 - **Dependencies:** Sub-phase 1
 
-### Sub-phase 3: Wire Eat search + foods + recommendations
-- **Files touched:** `app/screen-eat.jsx`
-- **What ships:** Eat uses `GET /foods` (debounced search + category pills), `GET /foods/{slug}` for the
-  detail sheet, and `GET /eat/recommendations` for "Good to eat this week."
-- **Definition of done:** Eat list, search (type "papaya" → result), detail (Wine → Avoid + guidance),
-  and the recommendation block all come from the backend. Headless screenshot confirms parity with the
-  prototype's Eat tab.
-- **Dependencies:** Sub-phase 1 (independent of Sub-phase 2)
+### Sub-phase 3: Wire Eat & drink safety
+- **Files touched:** `src/screens/Eat.tsx`
+- **What ships:** the food list + search use `getFoods({q,category})` (Postgres FTS), and food detail uses `getFood(slug)`; Safe/Limit/Caution/Avoid badges + guidance render from Supabase.
+- **Definition of done:** the food list renders seeded foods with correct status badges; typing a query returns FTS matches; opening a food shows its guidance/why/serving from the DB; no `PC.*` in `Eat.tsx`.
+- **Dependencies:** Sub-phase 1
 
-### Sub-phase 4: Retire data.js for migrated screens + loading polish
-- **Files touched:** `app/data.js` (remove/guard the week/food/home content now served by API; keep
-  ONLY Reports/Plan data with a clear "still local until M2/M3" comment), `app/screen-home.jsx`,
-  `app/screen-week.jsx`, `app/screen-eat.jsx` (remove local fallbacks, add loading skeletons)
-- **What ships:** Home/Week/Eat depend solely on the API; Reports/Plan still render from the trimmed
-  local data; consistent loading/empty states.
-- **Definition of done:** grep shows Home/Week/Eat no longer reference the removed `data.js` content;
-  with the backend running, **all five tabs still load** (Home/Week/Eat live, Reports/Plan local) —
-  confirmed by the 5-tab headless screenshot pass; with the backend stopped, migrated screens show an
-  error state (not a crash).
-- **Dependencies:** Sub-phases 2, 3
+### Sub-phase 4: Retire `data.js` for wired screens + guard
+- **Files touched:** `src/data/local-mock.ts` (Reports/Plan only), `src/screens/Reports.tsx`, `src/screens/Plan.tsx` (point at the explicit mock), remove the ported content copy used by Home/Week/Eat
+- **What ships:** Home/Week/Eat have zero dependence on the local content copy; Reports/Plan read from a clearly-named `local-mock.ts` with a `TODO(M2/M3)` marker; a guard prevents accidental reintroduction.
+- **Definition of done:** `grep -r "PC\.\|local-mock" src/screens/{Home,Week,Eat}.tsx` returns nothing; the app runs end-to-end on Supabase for Home/Week/Eat; Reports/Plan still render (from mock); `npm run build` passes.
+- **Dependencies:** Sub-phase 1, 2, 3
 
 ## Phase-level definition of done
-With the backend + DB running and a valid token, the prototype renders Home, Week, and Eat from live
-APIs (no `data.js` for those), task ticks persist server-side, and all five tabs load without crashing
-— verified by a headless screenshot pass across the tabs.
+With the demo user signed in, Home + Week + Eat are fully served by Supabase (no `data.js`), the M1
+"done when" from the master plan is met, and Reports/Plan still render from explicit local mock. Build
+passes and a manual smoke of all three wired screens is clean.
 
 ## Out of scope
-Reports and Plan stay on local `data.js` (Reports = M2, personalized Plan = M3). No Expo/React Native
-migration (master-plan open Q1). No production auth/login UX — dev token mechanism only.
+Reports upload/OCR (M2), Plan personalization (M3), Vercel production deploy, offline caching, push.
 
 ## Open questions
-- Dev auth: simplest local token source (Cognito hosted UI vs a backend dev-only `/auth/dev-token`
-  endpoint guarded by env) — pick before Sub-phase 1. Recommendation: env-guarded dev-token endpoint.
-- Confirm we wire the existing web prototype now and defer Expo (master-plan Q1) — assumed yes for M1.
+- `EAT_RECO` ("Good to eat this week") is rule-derived (M3), not seeded — for M1 the Eat screen shows the
+  food catalog + search only; confirm the personalized strip is deferred (assumed yes per master plan).
 
 ## Self-critique
 
-**Product lens:** PASS — completes the M1 MVP: the brief's Home/Week/Eat experiences now run on real,
-server-owned content, proving the end-to-end product loop minus Reports/Plan (correctly deferred). No
-out-of-brief features. Riskiest assumption (reports) is M2; this phase deliberately leaves Reports local
-rather than half-building it.
+**Product lens:** PASS — ends M1 with 3 of the brief's 5 areas live on real data (the master plan's M1
+"done when"). Reports (the riskiest area) is correctly deferred to M2, not faked as done. No scope creep —
+personalized Eat strip explicitly deferred.
 
-**Engineering lens:** Mostly PASS with one accepted deviation — DoDs lean on **manual/headless-screenshot
-smoke** rather than unit tests, because these are prototype UI changes (React+Babel in-browser, no test
-runner). Flagged per the skill (UI smoke acceptable). The screenshot pass is concrete and repeatable
-(the exact method used in the design-verification step). No new backend stack introduced; this wires the
-existing prototype, consistent with master-plan M1 ("the prototype runs against the live backend").
+**Engineering lens:** PASS — each screen is its own sub-phase with a tight file boundary and a concrete,
+verifiable DoD (week 20 = Banana; grep shows no `PC.*`). Sub-phase 4 is the cleanup/lock and correctly
+runs last, depending on 1–3.
 
-**Risk lens:** Sub-phase 4 edits the same screen files as Sub-phases 2 & 3 and trims `data.js` — this is
-the one real file-boundary overlap, handled by making 4 depend on 2 + 3 (strictly sequential, runs last).
-Removing `data.js` content is reversible (git) and guarded (Reports/Plan data retained). Simulating
-1→2→3→4: 4 removes fallbacks only after 2+3 have moved Home/Week/Eat onto the API, so nothing it deletes
-is still in use — order holds. ⚠ Sub-phase 4 deletes code other screens *could* import, so its DoD
-explicitly checks all five tabs still load.
-**Irreversible sub-phases:** none (all changes are git-reversible; no DB/migration in this phase).
+**Risk lens:** No migrations / irreversible changes. **Finding (addressed):** sub-phases 2 and 3 both
+formally depend only on 1 (they touch different screen files, no shared file), so they could run in
+parallel — dependencies are marked to reflect that, avoiding a false serialization. Removing the content
+copy (sub-phase 4) is guarded by grep + retained in git history. Manual smoke is flagged for UI per the
+skill's allowance; data correctness is asserted via the Phase 3 data-layer tests.
+**Irreversible sub-phases:** none.

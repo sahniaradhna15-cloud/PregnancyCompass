@@ -1,87 +1,67 @@
-# Phase 2: Auth + pregnancy profile
+# Phase 2: Supabase Auth + pregnancy profile + derived week
 
-**Milestone:** M1 — Walking skeleton + content API
+**Milestone:** M1 — Walking skeleton + content data (Supabase + Vite + Vercel)
 **Status:** Not started
 **Estimated effort:** M
 
 ## Goal
-A user authenticated via a Cognito JWT can create and read a pregnancy profile, and the server computes
-her current week / trimester / month / progress from LMP (never a stored mutable week).
+A signed-in user has a pregnancy profile (LMP/due date) fenced by per-user RLS, and the current
+pregnancy week is derived **server-side** in Postgres (never a mutable stored integer).
+
+> **Stack note:** identity is **Supabase Auth** (`auth.users`), not Cognito. App-side profile rows key
+> off `auth.uid()`. Migrations apply to the cloud project via `supabase db push`.
 
 ## Sub-phases
 
-### Sub-phase 1: Cognito JWT verification dependency
-- **Files touched:** `backend/app/core/auth.py`, `backend/app/core/config.py` (add Cognito pool/JWKS
-  settings), `backend/tests/conftest.py` (test RSA keypair + token factory), `backend/tests/test_auth.py`
-- **What ships:** a FastAPI dependency `current_user` that fetches+caches JWKS, verifies the JWT
-  (`iss`, `aud`/`client_id`, `exp`, `token_use`), and returns the verified `cognito_sub`/claims.
-- **Definition of done:** `test_auth` — a token signed by the test key verifies and yields the sub; an
-  expired token → 401 with the standard error shape; a wrong-issuer token → 401. (JWKS mocked to the
-  test key; no real Cognito call in tests.)
-- **Dependencies:** Phase 1 complete
+### Sub-phase 1: Profile tables migration  ⚠ irreversible (migration)
+- **Files touched:** `supabase/migrations/0003_profiles.sql`
+- **What ships:** `profiles` (PK = `id` referencing `auth.users(id)` on delete cascade; `email`, `created_at`, `updated_at`, `deleted_at`) and `pregnancy_profiles` (`user_id` FK → `auth.users(id)`, `lmp_date` **or** `due_date`, `cycle_length_days` default 28, `multiples` bool, `display_name`, `tz`, soft-delete). A check constraint requires at least one of `lmp_date`/`due_date`.
+- **Definition of done:** `supabase db push` applies; FKs to `auth.users` exist; the at-least-one-date check rejects a row with both null; columns/defaults match `reference/data-model.md` (minus `cognito_sub`, which is replaced by the `auth.users` link).
+- **Dependencies:** none (Phase 1 may already be applied; this is an additive migration)
 
-### Sub-phase 2: users model + /auth/exchange + /me  ⚠ irreversible (migration)
-- **Files touched:** `backend/app/models/user.py` (`users` 🔒), `backend/migrations/versions/0002_users.py`,
-  `backend/app/api/v1/auth.py`, `backend/app/schemas/user.py`, `backend/tests/test_users.py`
-- **What ships:** the `users` table (cognito_sub unique, encrypted email), `POST /auth/exchange`
-  (upsert user from verified token), `GET /me`.
-- **Definition of done:** `POST /auth/exchange` with a valid token creates exactly one `users` row keyed
-  by `cognito_sub` and is idempotent on repeat (no duplicate); `GET /me` returns that user; unauthenticated
-  → 401. `test_users` asserts the idempotency and the 401.
+### Sub-phase 2: Per-user RLS on profile tables
+- **Files touched:** `supabase/migrations/0004_profile_rls.sql`
+- **What ships:** RLS on `profiles` + `pregnancy_profiles` with `select/insert/update` policies scoped to `auth.uid() = user_id` (and `id` for `profiles`); a trigger so a new `auth.users` signup gets a `profiles` row.
+- **Definition of done:** signed in as user A, `select`/`update` on A's own profile works; the same query for user B's `user_id` returns **zero rows** (RLS scoping test, Rule 9); anon access is denied.
 - **Dependencies:** Sub-phase 1
 
-### Sub-phase 3: pregnancy_profiles model + week-computation service  ⚠ irreversible (migration)
-- **Files touched:** `backend/app/models/pregnancy.py` (`pregnancy_profiles` 🔒),
-  `backend/migrations/versions/0003_pregnancy_profiles.py`, `backend/app/services/pregnancy.py`,
-  `backend/tests/test_pregnancy_service.py`
-- **What ships:** the profile table and a pure service computing `current_week`, `trimester`, `month`,
-  `progress_pct`, `weeks_to_go` from `lmp_date` (tz-aware "today"), with due_date↔lmp derivation,
-  clamped 1–42.
-- **Definition of done:** named unit tests — "LMP 84 days ago → currentWeek 12, trimester 1, month 3,
-  progress 30"; "due_date given → derives lmp"; clamps at 42 and floors at 1; respects profile `tz`.
-  These tests fail if the week math is wrong, not just if it imports (Rule 9).
-- **Dependencies:** Sub-phase 2
+### Sub-phase 3: Server-derived current week (SQL)
+- **Files touched:** `supabase/migrations/0005_current_week.sql`
+- **What ships:** a Postgres function `pregnancy_status(p_lmp date, p_due date, p_tz text)` returning `current_week`, `trimester`, `month`, `progress_pct`, `weeks_to_go` — deterministic, `current_week = floor((today_in_tz - lmp)/7)` clamped 1–42, trimester from week (≤13 T1, ≤27 T2, else T3). Exposed as an RPC.
+- **Definition of done:** calling the function with `lmp = today − 84 days` returns `current_week = 12`, `trimester = 1`; an out-of-range LMP clamps to 1 or 42; result matches the prototype's `trimester()`/week math in `app/data.js`.
+- **Dependencies:** Sub-phase 1
 
-### Sub-phase 4: profile endpoints (scoped to current_user)
-- **Files touched:** `backend/app/api/v1/profile.py`, `backend/app/schemas/pregnancy.py`,
-  `backend/tests/test_profile_api.py`
-- **What ships:** `POST /me/pregnancy-profile` and `GET /me/pregnancy-profile`, returning the computed
-  block, authorized to the authenticated user only.
-- **Definition of done:** `POST` with `{lmpDate}` returns `currentWeek` etc.; `GET` returns the same
-  computed block; **authz test:** user B cannot read user A's profile (404/403, scoped by `user_id`).
-- **Dependencies:** Sub-phase 3
+### Sub-phase 4: Auth config + demo user seed
+- **Files touched:** `supabase/config.toml` (enable email OTP / magic-link auth), `supabase/seed/seed-demo-user.mjs`, `package.json` (script `seed:demo`)
+- **What ships:** email-OTP auth enabled on the project, plus a seed that creates the **week-12 demo user** (LMP = 84 days before a fixed seed date) with a `pregnancy_profiles` row, anchoring the brief's demo.
+- **Definition of done:** `npm run seed:demo` creates the demo user + profile; calling `pregnancy_status` RPC as that user returns `current_week = 12`; the OTP sign-in flow is enabled in `config.toml`.
+- **Dependencies:** Sub-phase 2, Sub-phase 3
 
 ## Phase-level definition of done
-With a valid Cognito-style JWT: `POST /auth/exchange` → `POST /me/pregnancy-profile {lmpDate}` →
-`GET /me/pregnancy-profile` returns the correct server-computed `currentWeek`; a second user cannot
-read the first's profile; full `pytest` green.
+The week-12 demo user can authenticate, and the `pregnancy_status` RPC returns `currentWeek = 12` for
+them; RLS provably blocks one user from reading another's profile (negative test green).
 
 ## Out of scope
-No report/PHI-lab tables (M2). No personalization (M3). No real Cognito hosted-UI integration — backend
-verifies tokens; obtaining tokens on the client is a frontend concern (Phase 4 dev stub).
+The Vite client auth UI (Phase 3), reports/PHI tables, personalization, password auth (OTP only for M1),
+profile edit screens.
 
 ## Open questions
-- Email encryption approach (app-side column encryption vs KMS envelope) — pick before Sub-phase 2
-  (see `reference/compliance.md`).
-- Confirm Cognito User Pool exists / who provisions it (infra) — tests don't need it; a live `/me`
-  smoke does.
+- Confirm **email OTP / magic-link** as the M1 auth method (vs password). Assumed OTP per the calm/simple UX.
+- `reference/api-contracts.md` describes a FastAPI `POST /auth/exchange` + `/me/pregnancy-profile`; under
+  Supabase these become `supabase.auth` + a `pregnancy_status` RPC. Contracts doc needs refresh (separate task).
 
 ## Self-critique
 
-**Product lens:** PASS — auth + profile is the precondition for *every* personalized MVP surface (the
-brief's "her week, her labs"). No feature outside the brief. Riskiest assumption (M2 reports) correctly
-not here. The profile's server-computed week is what makes Home/Week (Phase 3) real rather than a tweak.
+**Product lens:** PASS — the brief's personalization hinges on "her week, her labs"; server-derived week
+is the foundation, and the week-12 demo user makes the brief's anchor reproducible. No features beyond
+auth + profile + week.
 
-**Engineering lens:** PASS — DoDs are concrete and fresh-context-checkable (idempotent row count,
-named week-math cases, cross-user authz). Sub-phase 4 (endpoints) intentionally comes after the service
-(3) so the HTTP shape wraps already-tested logic and isn't cementing untested behavior. The week math
-lives in a pure service (3), separately testable from the endpoint (4) — not the same thing. Stack
-matches master plan (Cognito + FastAPI).
+**Engineering lens:** PASS — week derivation is **code/SQL, not the LLM** (Rule 5). DoDs are concrete
+(week=12 for LMP−84d). Sub-phase 4 depends on 2+3 and only *uses* their outputs (no premature lock-in).
+The `cognito_sub` → `auth.users` substitution is called out so the agent doesn't blindly follow the stale
+data-model column.
 
-**Risk lens:** No two sub-phases edit the same file (each adds its own model/router/migration).
-Migrations 0002, 0003 are sequential and reversible. Every DoD has a test; the authz test is the
-load-bearing safety check (PHI scoping, `reference/compliance.md`). Simulating 1→2→3→4: 4 needs the
-profile model+service from 3, present; order holds.
-**Irreversible sub-phases:** Sub-phase 2 (`users` table) and Sub-phase 3 (`pregnancy_profiles` table) —
-both create PHI tables; migrations reversible but handle with care, and these introduce PHI so the
-compliance checklist applies.
+**Risk lens:** Sub-phase 1 is `⚠ irreversible`. RLS cross-user denial is an explicit Rule-9 test that
+fails if authz logic regresses. Timezone handling in week math is flagged in the function (today computed
+in profile `tz`). Mental replay 1→2→3→4: tables → policies → function → demo user all compose; no corner.
+**Irreversible sub-phases:** Sub-phase 1.
