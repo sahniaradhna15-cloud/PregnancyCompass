@@ -4,6 +4,8 @@
 //   Still prototype demo data (M2/M3): INSIGHTS, REPORTS, TRENDS, PLAN, EAT_RECO.
 // The shape returned is identical to app/data.js, so no screen needs changing.
 
+import { buildReportsForPC } from './labs.js';
+
 export async function buildPC(supabase, currentWeek = 12) {
   const base = window.PC;                 // original PC from legacy/data.js (kept for fallbacks + helpers)
   const origWeek = base.week.bind(base);  // for doctorQs + default tasks fallback
@@ -73,7 +75,16 @@ export async function buildPC(supabase, currentWeek = 12) {
 
   const TIPS = [...tips.data].sort((a, b) => (a.id || 0) - (b.id || 0)).map((t) => t.body);
 
-  // Override the reference parts; keep everything else (INSIGHTS/REPORTS/TRENDS/PLAN/EAT_RECO/FOOD_CATS/helpers).
-  window.PC = Object.assign({}, base, { week, FOODS, MILESTONES, TIPS });
+  // Reports/Insights/Trends come live from the user's lab_* rows (Gemini-extracted, user-confirmed).
+  // Empty for a user with no reports yet — that's correct. Fall back to demo data only on error.
+  let reports = { REPORTS: base.REPORTS, INSIGHTS: base.INSIGHTS, TRENDS: base.TRENDS };
+  try {
+    reports = await buildReportsForPC(supabase);
+  } catch (e) {
+    console.warn('reports load failed; keeping demo data:', e?.message || e);
+  }
+
+  // Override the reference parts; keep everything else (PLAN/EAT_RECO/FOOD_CATS/helpers).
+  window.PC = Object.assign({}, base, { week, FOODS, MILESTONES, TIPS, ...reports });
   return window.PC;
 }

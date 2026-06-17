@@ -104,7 +104,7 @@ function ReportsScreen({ t, go, selected, setSelected }) {
           React.createElement('div', { className: 'sub' }, 'Your labs, in plain language')
         )
       ),
-      React.createElement('div', { className: 'pc-card', style: { background: 'var(--blue-tint)', boxShadow: 'none' } },
+      React.createElement('div', { className: 'pc-card', style: { background: 'var(--blue-tint)', boxShadow: 'none', cursor: 'pointer' }, onClick: () => window.__pcAddReport && window.__pcAddReport() },
         React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 13 } },
           React.createElement('span', { style: { width: 44, height: 44, borderRadius: 13, background: 'var(--surface)', color: 'var(--blue)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, Icon.upload({ size: 22 })),
           React.createElement('div', { style: { flex: 1 } },
@@ -113,7 +113,7 @@ function ReportsScreen({ t, go, selected, setSelected }) {
           )
         ),
         React.createElement('div', { className: 'pc-upload', style: { marginTop: 14, gridTemplateColumns: 'repeat(4,1fr)' } },
-          methods.map((m, i) => React.createElement('button', { key: i, style: { padding: '14px 6px' } },
+          methods.map((m, i) => React.createElement('button', { key: i, style: { padding: '14px 6px' }, onClick: (e) => { e.stopPropagation(); window.__pcAddReport && window.__pcAddReport(); } },
             React.createElement('span', { className: 'ic', style: { width: 36, height: 36 } }, Icon[m.ic]({ size: 18 })),
             React.createElement('span', { className: 't', style: { fontSize: 12 } }, m.t)
           ))

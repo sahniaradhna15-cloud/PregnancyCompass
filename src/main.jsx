@@ -19,6 +19,7 @@ import './legacy/app.jsx';        // → window.App (self-mount removed)
 
 import { supabase } from './lib/supabase';
 import { buildPC } from './data/buildPC';
+import { extractFromImage, saveReport, loadLabRefs, computeStatus } from './data/labs.js';
 
 const PAGE_BG = 'oklch(0.93 0.008 75)';
 const SANS = "'Hanken Grotesk', system-ui, sans-serif";
@@ -118,11 +119,130 @@ function SetNewPassword({ onDone }) {
   );
 }
 
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve({ base64: String(r.result).split(',')[1], mime: file.type || 'image/jpeg' });
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+const todayISO = () => new Date().toISOString().slice(0, 10);
+
+// Upload → Gemini reads it → ASSISTED REVIEW (user confirms) → deterministic save.
+function AddReport({ onClose, onSaved }) {
+  const [step, setStep] = React.useState('choose'); // choose | reading | review | saving
+  const [err, setErr] = React.useState('');
+  const [metrics, setMetrics] = React.useState([]);
+  const [rows, setRows] = React.useState([]);
+  const [title, setTitle] = React.useState('Lab report');
+  const [lab, setLab] = React.useState('');
+  const [date, setDate] = React.useState(todayISO());
+  const [week, setWeek] = React.useState('');
+
+  React.useEffect(() => { loadLabRefs(supabase).then((r) => setMetrics(r.metrics)).catch((e) => setErr(e.message)); }, []);
+  const byKey = Object.fromEntries(metrics.map((m) => [m.key, m]));
+
+  function rowStatus(row) {
+    const m = row.key ? byKey[row.key] : null;
+    if (!m) return null;
+    const num = parseFloat(String(row.value).replace(/[^0-9.\-]/g, ''));
+    return Number.isNaN(num) ? null : computeStatus(m, num);
+  }
+  function setRow(i, patch) { setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r))); }
+  function pickMetric(i, key) { const m = byKey[key]; setRow(i, { key, name: m ? m.name : '', unit: m ? m.unit : '' }); }
+
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStep('reading'); setErr('');
+    try {
+      const { base64, mime } = await readFileBase64(file);
+      const detected = await extractFromImage(supabase, base64, mime);
+      setRows(detected.length
+        ? detected.map((d) => ({ key: d.key || '', name: d.name, value: String(d.value), unit: d.unit || '' }))
+        : [{ key: '', name: '', value: '', unit: '' }]);
+      setStep('review');
+    } catch (e2) { setErr(e2.message || String(e2)); setStep('choose'); }
+  }
+  function startManual() { setRows([{ key: '', name: '', value: '', unit: '' }, { key: '', name: '', value: '', unit: '' }]); setStep('review'); }
+
+  async function save() {
+    const values = rows.filter((r) => r.name && r.value !== '');
+    if (!values.length) { setErr('Add at least one value.'); return; }
+    setStep('saving'); setErr('');
+    try {
+      await saveReport(supabase, { title, lab, reportDate: date, week: week ? parseInt(week, 10) : null, values });
+      onSaved();
+    } catch (e2) { setErr(e2.message || String(e2)); setStep('review'); }
+  }
+
+  const overlay = { position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(40,30,30,0.45)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', padding: 20, fontFamily: SANS };
+  const sheet = { width: 460, maxWidth: '100%', background: 'oklch(0.996 0.004 75)', borderRadius: 22, padding: 24, margin: 'auto', boxShadow: '0 20px 60px -20px rgba(60,40,40,0.5)' };
+  const badge = (s) => ({ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+    background: s === 'high' ? 'oklch(0.92 0.06 25)' : (s === 'low' || s === 'borderline') ? 'oklch(0.93 0.05 70)' : 'oklch(0.93 0.04 150)',
+    color: s === 'high' ? 'oklch(0.5 0.12 25)' : (s === 'low' || s === 'borderline') ? 'oklch(0.5 0.1 70)' : 'oklch(0.45 0.08 150)' });
+  const half = { ...input, margin: 0 };
+
+  return h('div', { style: overlay, onClick: (e) => { if (e.target === e.currentTarget) onClose(); } },
+    h('div', { style: sheet },
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 } },
+        h('h2', { style: { fontFamily: "'Newsreader', serif", fontWeight: 500, fontSize: 22, margin: 0, color: '#3f3a34' } }, 'Add a report'),
+        h('button', { onClick: onClose, style: { ...linkBtn, color: '#8a7f74', fontSize: 18 } }, '✕')),
+
+      step === 'choose' && h('div', null,
+        h('p', { style: { color: '#8a7f74', fontSize: 14, margin: '0 0 14px' } }, "Upload a photo or PDF of your report — we'll read it, then you confirm every value before it's saved."),
+        h('label', { style: { ...primaryBtn(false), display: 'block', textAlign: 'center', cursor: 'pointer' } }, 'Choose photo or PDF',
+          h('input', { type: 'file', accept: 'image/*,application/pdf', capture: 'environment', onChange: onFile, style: { display: 'none' } })),
+        h('button', { onClick: startManual, style: { ...primaryBtn(false), background: 'transparent', color: BLUE, border: '1px solid ' + BLUE } }, 'Enter values manually'),
+        err && h('p', { style: { color: '#a4543f', fontSize: 13 } }, err)),
+
+      step === 'reading' && h('p', { style: { color: '#6b5f54', fontSize: 15, padding: '28px 0', textAlign: 'center' } }, 'Reading your report with AI…'),
+      step === 'saving' && h('p', { style: { color: '#6b5f54', fontSize: 15, padding: '28px 0', textAlign: 'center' } }, 'Saving…'),
+
+      step === 'review' && h('div', null,
+        h('p', { style: { color: '#8a7f74', fontSize: 13, margin: '0 0 12px' } }, 'Check each value before saving. Fix anything misread, or add one we missed.'),
+        h('div', { style: { display: 'flex', gap: 8, marginBottom: 8 } },
+          h('input', { style: { ...half, flex: 2 }, placeholder: 'Title', value: title, onChange: (e) => setTitle(e.target.value) }),
+          h('input', { style: { ...half, flex: 1 }, type: 'date', value: date, onChange: (e) => setDate(e.target.value) })),
+        h('div', { style: { display: 'flex', gap: 8, marginBottom: 12 } },
+          h('input', { style: { ...half, flex: 2 }, placeholder: 'Lab name (optional)', value: lab, onChange: (e) => setLab(e.target.value) }),
+          h('input', { style: { ...half, flex: 1 }, type: 'number', placeholder: 'Week', value: week, onChange: (e) => setWeek(e.target.value) })),
+        rows.map((row, i) => {
+          const st = rowStatus(row);
+          return h('div', { key: i, style: { display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 } },
+            h('select', { style: { ...half, flex: 2 }, value: row.key, onChange: (e) => pickMetric(i, e.target.value) },
+              h('option', { value: '' }, row.name && !row.key ? row.name + ' (unmatched)' : 'Select metric…'),
+              metrics.map((m) => h('option', { key: m.key, value: m.key }, m.name))),
+            h('input', { style: { ...half, flex: 1, minWidth: 56 }, placeholder: 'Value', value: row.value, onChange: (e) => setRow(i, { value: e.target.value }) }),
+            h('span', { style: { fontSize: 12, color: '#8a7f74', width: 40 } }, row.unit || ''),
+            st && h('span', { style: badge(st) }, st),
+            h('button', { onClick: () => setRows((rs) => rs.filter((_, j) => j !== i)), style: { ...linkBtn, color: '#b15', fontSize: 18, width: 18 } }, '−'));
+        }),
+        h('button', { onClick: () => setRows((rs) => [...rs, { key: '', name: '', value: '', unit: '' }]), style: { ...linkBtn, marginTop: 2 } }, '+ Add a value'),
+        err && h('p', { style: { color: '#a4543f', fontSize: 13 } }, err),
+        h('button', { onClick: save, style: primaryBtn(false) }, 'Looks good — save report')),
+    ));
+}
+
 function Root() {
   const [session, setSession] = React.useState(undefined); // undefined = still checking
   const [recovery, setRecovery] = React.useState(false);
   const [ready, setReady] = React.useState(false);
   const [err, setErr] = React.useState(null);
+  const [adding, setAdding] = React.useState(false);
+  const [reloadKey, setReloadKey] = React.useState(0);
+
+  React.useEffect(() => {
+    window.__pcAddReport = () => setAdding(true);
+    return () => { delete window.__pcAddReport; };
+  }, []);
+
+  async function handleSaved() {
+    try { await buildPC(supabase); } catch { /* keep prior data */ }
+    setReloadKey((k) => k + 1);
+    setAdding(false);
+  }
 
   React.useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session || null));
@@ -154,7 +274,8 @@ function Root() {
       style: { position: 'fixed', top: 10, right: 10, zIndex: 9999, padding: '6px 12px', borderRadius: 10,
         border: '1px solid oklch(0.85 0.02 75)', background: 'oklch(0.99 0.005 75)', color: '#6b5f54', fontSize: 12, fontFamily: SANS, cursor: 'pointer' },
     }, 'Sign out'),
-    h(window.App),
+    h(window.App, { key: reloadKey }),
+    adding && h(AddReport, { onClose: () => setAdding(false), onSaved: handleSaved }),
   );
 }
 
