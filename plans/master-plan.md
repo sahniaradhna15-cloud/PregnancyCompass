@@ -1,6 +1,6 @@
 # Master Plan — Pregnancy Compass
 
-**Date:** 2026-06-08 · **Last updated:** 2026-06-15
+**Date:** 2026-06-08 · **Last updated:** 2026-06-16
 **Source brief:** documents/product-brief.md
 **Status:** Active
 
@@ -31,6 +31,25 @@ The stack was changed from the original AWS/FastAPI/Expo design to a **cloud-nat
 - ⚠️ **Still missing — `SUPABASE_SERVICE_ROLE_KEY`** (Settings → API → `service_role`, secret). Needed by
   the seed scripts (Phase 1 sub-phase 4, Phase 2 sub-phase 4). **Never commit it / never paste in chat
   history beyond `.env.local`.**
+
+### Reports AI — Gemini 2.5 Flash (environment) — recorded so we don't forget
+The reports pipeline uses **Google Gemini 2.5 Flash** (vision → structured JSON) via the
+`extract-report` Supabase **Edge Function**. The LLM only *reads* the report image; the low/normal/high
+**verdict is deterministic** (`lab_metrics` ranges) and explanations come from `lab_interpretations`
+(Rule 5 — no model in the verdict path).
+- **Model:** `gemini-2.5-flash`. **Edge Function:** `supabase/functions/extract-report`.
+- **Key handling — SECRET (do NOT commit the value, unlike the Supabase anon key):** the key lives as a
+  Supabase Edge Function secret named **`GEMINI_API_KEY`** (its secure runtime home) and in gitignored
+  `.env.local` for redeploy/rotate. Set/rotate with:
+  `supabase secrets set GEMINI_API_KEY=… --project-ref vfvwetsfgxmmamiwipak`, then
+  `supabase functions deploy extract-report --project-ref vfvwetsfgxmmamiwipak`.
+- **Project:** a dedicated Google AI Studio key/project (isolated quota + billing). New key:
+  https://aistudio.google.com/app/apikey → "Create API key in a new project".
+- **Verified live 2026-06-17:** function deployed; sample CBC image → 5 values extracted + mapped correctly.
+- ⚠️ **Compliance:** the **free tier may use submitted data** to improve Google products → **test/demo
+  data only**. Switch to a **paid** Google project (data not used) + a **BAA via Google Cloud / Vertex AI**
+  before any real patient PHI. (This supersedes the earlier "Anthropic Claude" note below for reports.)
+
 **Why the change:** the team wants a cloud-first product with minimal infra to manage; Supabase bundles
 DB + Auth + Storage + APIs so M1 needs little-to-no custom backend code, and Vercel is the natural host
 for a Vite PWA. Trade-off accepted: the M2 reports pipeline (OCR + LLM), originally Python-centric, now
@@ -125,6 +144,18 @@ the app (e.g. low hemoglobin → iron-supportive food recommendations).
    BAA/zero-retention required before any PHI reaches the LLM. See `reference/compliance.md`.
 6. **Every medical surface carries a disclaimer + provenance.** Explanations cite source ranges and
    say "informational, confirm with your provider."
+7. **Eat tab = one AI search at the top, nothing else (decided 2026-06-16).** The Eat screen has a
+   single AI-powered "ask anything you can eat" box at the top; the verdict (**Safe / With caution /
+   Avoid** + reason) renders directly below it, and a curated **pre-list** of common foods sits under
+   that. **No second search, no separate "Ask AI" button, no "Good to eat this week" strip** (that
+   personalized strip is M3). Critically, the AI is the front door for *understanding* the query, but the
+   **verdict is decided by code**: (1) authored `foods` catalog → (2) deterministic risk-class rules
+   (alcohol/raw/high-mercury/unpasteurized — e.g. `whiskey`→Avoid, **overrides the model**) → (3) the LLM
+   Edge Function only for the unknown long tail, constrained to a structured verdict and an honest "check
+   with your provider" when unsure (never a guessed "Safe"). Common queries are instant and make no model
+   call. Full spec: [`eat-unified-search.md`](eat-unified-search.md). *Why:* satisfies "search anything"
+   with one clean affordance while keeping safety-critical answers deterministic and auditable (Rule 5,
+   Rule 12).
 
 ## Milestones (coarse — slicing happens in /plan-phases)
 - **M1 — Walking skeleton + content data.** Supabase project + schema seeded from `app/data.js`;
@@ -160,6 +191,8 @@ diagnostic/medical device.
 - [Phase 2](phase-2-auth-profile.md) — Supabase Auth + users/pregnancy profile, server-derived current week, per-user RLS
 - [Phase 3](phase-3-vite-app-data-layer.md) — Vite React app scaffolded from the prototype + `supabase-js` typed data layer (camelCase shapes)
 - [Phase 4](phase-4-frontend-wiring.md) — wire Home/Week/Eat to Supabase (Reports/Plan stay local for M1)
+  - Eat is built per [`eat-unified-search.md`](eat-unified-search.md) (AI search at top + safety layers),
+    which **supersedes Phase 4's original "Wire Eat" sub-phase**.
 
 > **Note:** the existing `phase-1..4-*.md` files were written for the old FastAPI/AWS stack and are
 > **stale** — they must be regenerated (`/plan-phases`) to the slices above before `/run-phase`.
