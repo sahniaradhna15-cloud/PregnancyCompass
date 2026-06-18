@@ -147,11 +147,14 @@ export async function buildReportsForPC(supabase) {
     status: v.status, note: v.means ? v.means.slice(0, 60) : '',
   }));
 
-  // Hemoglobin trend across reports (chronological)
+  // Hemoglobin trend across ALL reports that have a hemoglobin value (chronological).
+  // Label by pregnancy week when set, else by report date — so uploads always show up,
+  // even when the user left the Week field blank.
+  const shortDate = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
   const hbPoints = [];
   for (const r of [...reports].sort((a, b) => (a.report_date > b.report_date ? 1 : -1))) {
     const hb = (byReport[r.id] || []).find((v) => v.metric_key === 'hemoglobin' && v.value_num != null);
-    if (hb && r.week_at_report != null) hbPoints.push({ w: r.week_at_report, v: hb.value_num });
+    if (hb) hbPoints.push({ w: r.week_at_report, v: Number(hb.value_num), label: r.week_at_report != null ? 'Wk ' + r.week_at_report : shortDate(r.report_date) });
   }
   const TRENDS = hbPoints.length
     ? { Hemoglobin: { unit: 'g/dL', target: refs.byKey.hemoglobin?.range_label || '11.0+', points: hbPoints, dir: 'watch' } }

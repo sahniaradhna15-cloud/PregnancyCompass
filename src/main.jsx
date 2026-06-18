@@ -193,7 +193,7 @@ function AddReport({ onClose, onSaved }) {
       step === 'choose' && h('div', null,
         h('p', { style: { color: '#8a7f74', fontSize: 14, margin: '0 0 14px' } }, "Upload a photo or PDF of your report — we'll read it, then you confirm every value before it's saved."),
         h('label', { style: { ...primaryBtn(false), display: 'block', textAlign: 'center', cursor: 'pointer' } }, 'Choose photo or PDF',
-          h('input', { type: 'file', accept: 'image/*,application/pdf', capture: 'environment', onChange: onFile, style: { display: 'none' } })),
+          h('input', { type: 'file', accept: 'image/*,application/pdf', onChange: onFile, style: { display: 'none' } })),
         h('button', { onClick: startManual, style: { ...primaryBtn(false), background: 'transparent', color: BLUE, border: '1px solid ' + BLUE } }, 'Enter values manually'),
         err && h('p', { style: { color: '#a4543f', fontSize: 13 } }, err)),
 

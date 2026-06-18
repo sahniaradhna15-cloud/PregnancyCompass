@@ -1,7 +1,8 @@
 /* Pregnancy Compass — Reports upload & analysis */
 
 function TrendCard() {
-  const tr = PC.TRENDS.Hemoglobin;
+  const tr = PC.TRENDS && PC.TRENDS.Hemoglobin;
+  if (!tr || !tr.points || !tr.points.length) return null;
   const max = Math.max(...tr.points.map(p => p.v)) * 1.12;
   return (
     React.createElement('div', { className: 'pc-card' },
@@ -16,7 +17,7 @@ function TrendCard() {
         tr.points.map((p, i) => React.createElement('div', { key: i, className: 'col' },
           React.createElement('span', { className: 'vlab' }, p.v),
           React.createElement('div', { className: 'barv', style: { height: (p.v / max * 70) + 'px' } }),
-          React.createElement('span', { className: 'wlab' }, 'Wk ' + p.w)
+          React.createElement('span', { className: 'wlab' }, p.label || ('Wk ' + p.w))
         ))
       )
     )
@@ -94,7 +95,7 @@ function ReportsScreen({ t, go, selected, setSelected }) {
     if (r) return React.createElement(ReportDetail, { report: r, onBack: () => setSelected(null) });
   }
   const methods = [
-    { ic: 'image', t: 'Photo' }, { ic: 'pdf', t: 'PDF' }, { ic: 'camera', t: 'Camera' }, { ic: 'pencil', t: 'Manual' }
+    { ic: 'image', t: 'Photo' }, { ic: 'pdf', t: 'PDF' }, { ic: 'pencil', t: 'Manual' }
   ];
   return (
     React.createElement('div', { className: 'pc-stack' },
@@ -112,7 +113,7 @@ function ReportsScreen({ t, go, selected, setSelected }) {
             React.createElement('div', { className: 'pc-small' }, "We'll read it and explain every value")
           )
         ),
-        React.createElement('div', { className: 'pc-upload', style: { marginTop: 14, gridTemplateColumns: 'repeat(4,1fr)' } },
+        React.createElement('div', { className: 'pc-upload', style: { marginTop: 14, gridTemplateColumns: 'repeat(3,1fr)' } },
           methods.map((m, i) => React.createElement('button', { key: i, style: { padding: '14px 6px' }, onClick: (e) => { e.stopPropagation(); window.__pcAddReport && window.__pcAddReport(); } },
             React.createElement('span', { className: 'ic', style: { width: 36, height: 36 } }, Icon[m.ic]({ size: 18 })),
             React.createElement('span', { className: 't', style: { fontSize: 12 } }, m.t)
