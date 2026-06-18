@@ -147,18 +147,20 @@ export async function buildReportsForPC(supabase) {
     status: v.status, note: v.means ? v.means.slice(0, 60) : '',
   }));
 
-  // Hemoglobin trend across ALL reports that have a hemoglobin value (chronological).
-  // Label by pregnancy week when set, else by report date — so uploads always show up,
-  // even when the user left the Week field blank.
+  // A trend per metric (keyed by display name) across all reports that have a numeric
+  // value for it, chronological. Labelled by pregnancy week when set, else by date —
+  // so every upload shows up even when the Week field was left blank.
   const shortDate = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
-  const hbPoints = [];
-  for (const r of [...reports].sort((a, b) => (a.report_date > b.report_date ? 1 : -1))) {
-    const hb = (byReport[r.id] || []).find((v) => v.metric_key === 'hemoglobin' && v.value_num != null);
-    if (hb) hbPoints.push({ w: r.week_at_report, v: Number(hb.value_num), label: r.week_at_report != null ? 'Wk ' + r.week_at_report : shortDate(r.report_date) });
+  const sortedReports = [...reports].sort((a, b) => (a.report_date > b.report_date ? 1 : -1));
+  const TRENDS = {};
+  for (const m of refs.metrics) {
+    const points = [];
+    for (const r of sortedReports) {
+      const v = (byReport[r.id] || []).find((x) => x.metric_key === m.key && x.value_num != null);
+      if (v) points.push({ v: Number(v.value_num), label: r.week_at_report != null ? 'Wk ' + r.week_at_report : shortDate(r.report_date) });
+    }
+    if (points.length) TRENDS[m.name] = { key: m.key, unit: m.unit, target: m.range_label, points, dir: 'watch' };
   }
-  const TRENDS = hbPoints.length
-    ? { Hemoglobin: { unit: 'g/dL', target: refs.byKey.hemoglobin?.range_label || '11.0+', points: hbPoints, dir: 'watch' } }
-    : {};
 
   return { REPORTS, INSIGHTS, TRENDS };
 }

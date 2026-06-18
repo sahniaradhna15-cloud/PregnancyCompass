@@ -1,15 +1,24 @@
 /* Pregnancy Compass — Reports upload & analysis */
 
 function TrendCard() {
-  const tr = PC.TRENDS && PC.TRENDS.Hemoglobin;
+  const trends = PC.TRENDS || {};
+  const names = Object.keys(trends);
+  const [sel, setSel] = React.useState(names.includes('Hemoglobin') ? 'Hemoglobin' : names[0]);
+  if (!names.length) return null;
+  const tr = trends[sel] || trends[names[0]];
   if (!tr || !tr.points || !tr.points.length) return null;
   const max = Math.max(...tr.points.map(p => p.v)) * 1.12;
   return (
     React.createElement('div', { className: 'pc-card' },
       React.createElement('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
         React.createElement('div', { style: { flex: 1, minWidth: 0 } },
-          React.createElement('p', { className: 'pc-section-title', style: { marginBottom: 2 } }, 'Hemoglobin trend'),
-          React.createElement('p', { className: 'pc-small', style: { margin: 0 } }, 'Target ' + tr.target + ' ' + tr.unit)
+          names.length > 1
+            ? React.createElement('select', {
+                value: sel, onChange: e => setSel(e.target.value),
+                style: { fontFamily: 'var(--serif)', fontSize: 16, fontWeight: 500, color: 'var(--ink)', border: 'none', background: 'transparent', padding: '1px 2px', marginBottom: 2, cursor: 'pointer', maxWidth: '100%' }
+              }, names.map(n => React.createElement('option', { key: n, value: n }, n + ' trend')))
+            : React.createElement('p', { className: 'pc-section-title', style: { marginBottom: 2 } }, sel + ' trend'),
+          React.createElement('p', { className: 'pc-small', style: { margin: 0 } }, tr.target ? ('Target ' + tr.target) : (tr.unit || ''))
         ),
         React.createElement('span', { className: 'pc-badge b-borderline', style: { fontSize: 11 } }, 'Watching')
       ),
