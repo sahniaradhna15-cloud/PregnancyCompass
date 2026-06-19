@@ -4,7 +4,7 @@
 //   Still prototype demo data (M2/M3): INSIGHTS, REPORTS, TRENDS, PLAN, EAT_RECO.
 // The shape returned is identical to app/data.js, so no screen needs changing.
 
-import { buildReportsForPC } from './labs.js';
+import { buildReportsForPC, buildPlanForPC } from './labs.js';
 
 export async function buildPC(supabase, currentWeek = 12) {
   const base = window.PC;                 // original PC from legacy/data.js (kept for fallbacks + helpers)
@@ -62,6 +62,7 @@ export async function buildPC(supabase, currentWeek = 12) {
     name: f.name, cat: f.category, emoji: f.emoji, status: f.status,
     short: f.short, guidance: f.guidance, why: f.why, serving: f.serving,
     trimester: f.trimester, alts: f.alts || [], benefits: f.benefits || [], slug: f.slug,
+    aliases: f.aliases || [],
   }));
 
   const msStatus = (m) => {
@@ -84,7 +85,16 @@ export async function buildPC(supabase, currentWeek = 12) {
     console.warn('reports load failed; keeping demo data:', e?.message || e);
   }
 
-  // Override the reference parts; keep everything else (PLAN/EAT_RECO/FOOD_CATS/helpers).
-  window.PC = Object.assign({}, base, { week, FOODS, MILESTONES, TIPS, ...reports });
+  // PLAN comes live from the user's flagged labs (deterministic rules → plan_items).
+  // Fall back to the demo plan only on error.
+  let plan = { PLAN: base.PLAN };
+  try {
+    plan = await buildPlanForPC(supabase);
+  } catch (e) {
+    console.warn('plan load failed; keeping demo data:', e?.message || e);
+  }
+
+  // Override the reference parts; keep everything else (EAT_RECO/FOOD_CATS/helpers).
+  window.PC = Object.assign({}, base, { week, FOODS, MILESTONES, TIPS, ...reports, ...plan });
   return window.PC;
 }

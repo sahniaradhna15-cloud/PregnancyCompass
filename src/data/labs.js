@@ -3,6 +3,8 @@
 // everything here — the low/normal/high verdict and the explanations — is deterministic
 // (Rule 5): verdict from lab_metrics ranges, explanation text from lab_interpretations.
 
+import { planItemsFromFlagged, planFocus, planQuestions, planFoodsCta } from './planRules.js';
+
 let _refs = null; // { metrics: [...], byKey: {key: metric}, interp: {key: {status: row}} }
 
 export async function loadLabRefs(supabase) {
@@ -163,4 +165,107 @@ export async function buildReportsForPC(supabase) {
   }
 
   return { REPORTS, INSIGHTS, TRENDS };
+}
+
+// Build PC.PLAN from the signed-in user's latest report. The action items are
+// generated deterministically from the flagged values (planRules.js) and reconciled
+// into the plan_items table so a ticked-off item survives reload and a value that
+// has since normalised stops nagging. Runs inside buildPC, which re-runs after every
+// report save — so the Plan tab refreshes the moment a report changes (Reports→Plan loop).
+export async function buildPlanForPC(supabase) {
+  const refs = await loadLabRefs(supabase);
+  const { data: userRes } = await supabase.auth.getUser();
+  const userId = userRes?.user?.id;
+  if (!userId) throw new Error('not signed in');
+
+  const repRes = await supabase.from('lab_reports').select('id, report_date, created_at');
+  if (repRes.error) throw new Error('lab_reports: ' + repRes.error.message);
+  const reports = repRes.data;
+
+  // Flag the most-recent value PER metric across all reports — not a single "latest
+  // report". Reports can share a date, and a partial upload can omit a metric; taking
+  // each metric's newest reading (report_date then created_at as tiebreak) is
+  // deterministic and means a value that was re-measured as normal correctly resolves.
+  let flagged = [];
+  if (reports.length) {
+    const recency = Object.fromEntries(reports.map((r) => [r.id, (r.report_date || '') + '|' + (r.created_at || '')]));
+    const valsRes = await supabase.from('lab_values').select('*').in('report_id', reports.map((r) => r.id));
+    if (valsRes.error) throw new Error('lab_values: ' + valsRes.error.message);
+    const latestByMetric = {};
+    for (const v of valsRes.data) {
+      if (!v.metric_key) continue;
+      const cur = latestByMetric[v.metric_key];
+      if (!cur || recency[v.report_id] > recency[cur.report_id]) latestByMetric[v.metric_key] = v;
+    }
+    flagged = Object.values(latestByMetric).filter((v) => v.status && v.status !== 'normal');
+  }
+
+  const desired = planItemsFromFlagged(refs, flagged);
+  const attention = await reconcilePlanItems(supabase, userId, desired);
+
+  return {
+    PLAN: {
+      focus: planFocus(refs, flagged),
+      attention,
+      questions: planQuestions(refs, flagged),
+      foodsCta: planFoodsCta(flagged),
+    },
+  };
+}
+
+// Make the persisted rule items in plan_items match the freshly-computed `desired` set,
+// preserving each item's done state across regenerations. Keyed by the stable `source`
+// slug. Writes only what actually changed — a returning user with an unchanged report
+// triggers a single read and zero writes. Manual (non-rule) items are left untouched.
+async function reconcilePlanItems(supabase, userId, desired) {
+  const exRes = await supabase.from('plan_items').select('*').eq('user_id', userId).like('source', 'rule:%');
+  if (exRes.error) throw new Error('plan_items read: ' + exRes.error.message);
+  const existing = exRes.data;
+  const bySource = Object.fromEntries(existing.map((r) => [r.source, r]));
+  const desiredSources = new Set(desired.map((d) => d.source));
+
+  // Insert rule items that don't exist yet; keep the returned rows for the response.
+  const toInsert = desired
+    .filter((d) => !bySource[d.source])
+    .map((d) => ({ user_id: userId, source: d.source, label: d.label, meta: d.meta, done: false, resolved: false }));
+  if (toInsert.length) {
+    const r = await supabase.from('plan_items').insert(toInsert).select('*');
+    if (r.error) throw new Error('plan_items insert: ' + r.error.message);
+    for (const row of r.data) bySource[row.source] = row;
+  }
+
+  // Update drifted label/meta; re-surface an item whose value is flagged again
+  // (and reset its done — it's a fresh occurrence, not the one they already handled).
+  for (const d of desired) {
+    const ex = bySource[d.source];
+    if (!ex) continue;
+    const patch = {};
+    if (ex.label !== d.label) patch.label = d.label;
+    if ((ex.meta || '') !== (d.meta || '')) patch.meta = d.meta;
+    if (ex.resolved) { patch.resolved = false; patch.done = false; }
+    if (Object.keys(patch).length) {
+      const r = await supabase.from('plan_items').update(patch).eq('id', ex.id);
+      if (r.error) throw new Error('plan_items update: ' + r.error.message);
+      Object.assign(ex, patch);
+    }
+  }
+
+  // Resolve rule items that no longer apply (value normalised or dropped from the latest report).
+  const toResolve = existing.filter((r) => !r.resolved && !desiredSources.has(r.source)).map((r) => r.id);
+  if (toResolve.length) {
+    const r = await supabase.from('plan_items').update({ resolved: true }).in('id', toResolve);
+    if (r.error) throw new Error('plan_items resolve: ' + r.error.message);
+  }
+
+  // Return the live rows in the deterministic priority order of `desired`.
+  return desired.map((d) => {
+    const row = bySource[d.source];
+    return { id: row.id, label: row.label, meta: row.meta, done: !!row.done, source: row.source };
+  });
+}
+
+// Persist a single item's done state (called from the Plan tab checkbox toggle).
+export async function togglePlanItem(supabase, id, done) {
+  const r = await supabase.from('plan_items').update({ done }).eq('id', id);
+  if (r.error) throw new Error('plan_items toggle: ' + r.error.message);
 }

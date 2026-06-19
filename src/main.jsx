@@ -19,7 +19,7 @@ import './legacy/app.jsx';        // → window.App (self-mount removed)
 
 import { supabase } from './lib/supabase';
 import { buildPC } from './data/buildPC';
-import { extractFromImage, saveReport, loadLabRefs, computeStatus } from './data/labs.js';
+import { extractFromImage, saveReport, loadLabRefs, computeStatus, togglePlanItem } from './data/labs.js';
 
 const PAGE_BG = 'oklch(0.93 0.008 75)';
 const SANS = "'Hanken Grotesk', system-ui, sans-serif";
@@ -235,7 +235,9 @@ function Root() {
 
   React.useEffect(() => {
     window.__pcAddReport = () => setAdding(true);
-    return () => { delete window.__pcAddReport; };
+    // Plan tab persists a checked-off action item straight to plan_items.
+    window.__pcTogglePlan = (id, done) => togglePlanItem(supabase, id, done);
+    return () => { delete window.__pcAddReport; delete window.__pcTogglePlan; };
   }, []);
 
   async function handleSaved() {
